@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon.png">
+<title>品號轉條碼 (拍照辨識＋刷槍版)</title>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --card: #ffffff;
+    --primary: #007bff;
+    --accent: #17a2b8;
+    --qty-bg: #fff3cd;
+    --qty-text: #856404;
+    --zero-bg: #f1f3f5;
+    --zero-text: #6c757d;
+    --done-bg: #e9ecef;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; padding: 12px; background: var(--bg); color: #222; }
+
+  /* 頂部控制列 */
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .header h1 { font-size: 18px; margin: 0; }
+  .btn-group { display: flex; gap: 6px; }
+  button {
+    border: none; border-radius: 8px; padding: 9px 12px; font-size: 14px; font-weight: bold;
+    cursor: pointer; background: var(--primary); color: white;
+  }
+  button.cam-btn { background: var(--accent); width: 100%; font-size: 16px; padding: 11px; margin-bottom: 8px; }
+  button.secondary { background: #6c757d; }
+  button.outline { background: white; color: #333; border: 1px solid #ccc; }
+
+  /* 輸入區 */
+  .input-box { background: white; padding: 12px; border-radius: 12px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 12px; }
+  textarea {
+    width: 100%; height: 95px; border: 1px solid #ccc; border-radius: 8px; padding: 8px;
+    font-size: 16px; resize: none;
+  }
+  .status-bar {
+    font-size: 13px; color: #0056b3; font-weight: bold; margin: 6px 0; display: none;
+    background: #e7f3ff; padding: 6px 10px; border-radius: 6px;
+  }
+  .hint { font-size: 12px; color: #666; margin: 4px 0 8px 0; line-height: 1.4; }
+
+  /* 數量篩選列 */
+  .filter-bar {
+    display: none; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; align-items: center;
+  }
+  .filter-btn {
+    background: white; color: #333; border: 1px solid #ccc;
+    padding: 6px 10px; font-size: 13px; border-radius: 8px;
+  }
+  .filter-btn.active {
+    background: var(--primary); color: white; border-color: var(--primary);
+  }
+
+  /* 條碼卡片區 */
+  .barcode-list { display: flex; flex-direction: column; gap: 12px; padding-bottom: 40px; }
+  .item-card {
+    background: var(--card); border-radius: 12px; padding: 10px 14px;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+    display: flex; flex-direction: column; align-items: center;
+    border-left: 6px solid var(--primary);
+    transition: all 0.2s;
+    position: relative;
+  }
+  .item-card.zero-qty {
+    border-left-color: #adb5bd;
+  }
+  .item-card.scanned {
+    background: var(--done-bg); border-left-color: #28a745; opacity: 0.55;
+  }
+  .item-card.scanned::after {
+    content: "✔ 已刷"; position: absolute; top: 8px; right: 12px;
+    background: #28a745; color: white; font-size: 12px; padding: 2px 8px; border-radius: 10px;
+  }
+  .item-top {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 4px; gap: 8px;
+  }
+  .item-left {
+    display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1;
+  }
+  .item-code { color: #0056b3; font-family: monospace; font-size: 15px; font-weight: bold; flex-shrink: 0; }
+  .item-name {
+    color: #222; font-size: 15px; font-weight: bold;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .qty-badge {
+    background: var(--qty-bg); color: var(--qty-text);
+    border: 1px solid #ffeeba; border-radius: 8px;
+    padding: 2px 10px; font-size: 16px; font-weight: 900; flex-shrink: 0;
+  }
+  .qty-badge.zero {
+    background: var(--zero-bg); color: var(--zero-text);
+    border-color: #dee2e6;
+  }
+  .item-card.scanned .qty-badge { margin-right: 56px; }
+  svg.barcode { width: 92%; max-width: 300px; height: 70px; background: white; padding: 2px 8px; border-radius: 4px; }
+
+  /* 資料庫管理彈窗 */
+  .modal {
+    display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.5); z-index: 99; justify-content: center; align-items: center; padding: 16px;
+  }
+  .modal-content {
+    background: white; width: 100%; max-width: 450px; border-radius: 12px; padding: 16px;
+    max-height: 85vh; display: flex; flex-direction: column;
+  }
+  .modal-content textarea { height: 220px; font-family: monospace; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>📱 品號轉條碼</h1>
+  <div class="btn-group">
+    <button class="outline" onclick="toggleInput()">收合/展開</button>
+    <button class="secondary" onclick="openDB()">資料庫</button>
+  </div>
+</div>
+
+<div class="input-box" id="inputSection">
+  <input type="file" id="imageInput" accept="image/*" style="display:none;" onchange="handleImageUpload(event)">
+  <button class="cam-btn" onclick="document.getElementById('imageInput').click()">📷 拍照 / 選取手寫單圖片</button>
+  <div class="status-bar" id="ocrStatus">⏳ 正在辨識圖片中的數字，請稍候...</div>
+
+  <textarea id="codeInput" placeholder="拍照辨識結果會自動出現在這裡，也可直接貼上品號&#10;例如：&#10;834869 → 1&#10;399959 → 0"></textarea>
+  <div class="hint">
+    💡 支援「品號 → 數量」或「品號 數量」格式；若沒有寫數量，預設為 1。
+  </div>
+  <div style="display:flex; gap:8px;">
+    <button style="flex:2;" onclick="generateBarcodes()">產生條碼清單</button>
+    <button class="outline" style="flex:1;" onclick="clearInput()">清空</button>
+  </div>
+</div>
+
+<div class="filter-bar" id="filterBar">
+  <button class="filter-btn active" id="filterAll" onclick="setFilter('all')">全部</button>
+  <button class="filter-btn" id="filterPositive" onclick="setFilter('positive')">數量 &gt; 0</button>
+  <button class="filter-btn" id="filterZero" onclick="setFilter('zero')">數量 = 0</button>
+</div>
+
+<div class="barcode-list" id="barcodeList"></div>
+
+<!-- 資料庫編輯彈窗 -->
+<div class="modal" id="dbModal">
+  <div class="modal-content">
+    <h3 style="margin-top:0;">📦 品號品名資料庫</h3>
+    <p style="font-size:12px; color:#555; margin-top:-8px;">格式：<code>6碼品號 空格 品名</code>（一行一筆），修改後按儲存即可永久記住。</p>
+    <textarea id="dbEditor"></textarea>
+    <div style="display:flex; gap:8px; margin-top:12px;">
+      <button style="flex:1;" onclick="saveDB()">儲存資料庫</button>
+      <button class="secondary" style="flex:1;" onclick="closeDB()">取消</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const DEFAULT_DB = {
+  "796656": "(吊)椒鹽無骨排骨酥",
+  "830731": "黑雷神巧克力脆脆麵包",
+  "522518": "★統一麵包丹麥菠蘿可頌",
+  "834876": "吳寶春-巧克力布朗尼蛋糕",
+  "840312": "經典可可大理石",
+  "838977": "原神-草莓果醬麵包",
+  "679532": "(吊)御料小館美式香辣雞丁",
+  "823721": "虎皮蛋糕",
+  "834913": "Loveez-蜂蜜小蛋糕",
+  "505883": "★統一麵包菱格香菠蘿",
+  "832323": "芙蓉小圓餅-椒鹽原味",
+  "761219": "★愛斯大亨-煉乳牛奶",
+  "543992": "★統一麵包卡士達麵包",
+  "834929": "鄉村雜糧三起司",
+  "614198": "★統一麵包菠蘿奶酥麵包",
+  "578914": "★晨光GOLD生土司",
+  "406688": "★切達起司貝果",
+  "830746": "★統一麵包特濃奶酥麵包",
+  "741258": "★新感覺花生夾心",
+  "492304": "★新感覺黃金蛋沙拉",
+  "527694": "★統一麵包快樂牛奶球",
+  "838576": "甲天下腿肉溏心蛋三明治",
+  "840061": "波隆那風肉醬焗烤麵",
+  "405219": "凱薩風味嫩雞鮮蔬捲餅",
+  "840171": "味味爆漿起司大熱狗",
+  "839977": "青醬蛤蠣義大利麵",
+  "650332": "瑞穗鮮乳土司",
+  "840281": "黑丸-吉伊卡哇仙草奶凍(附匙)",
+  "830502": "可口-半筋半肉紅燒牛肉麵",
+  "823578": "焗烤奶油蝦仁通心粉",
+  "840608": "蒜香油封蝦義大利麵",
+  "835182": "燉牛肉白醬義大利麵",
+  "839860": "柚香-鮮肉壽喜燒",
+  "689712": "★統一麵包蜜香紅豆麵包",
+  "679539": "(吊)御料小館椒風洋釀炸雞",
+  "804579": "頌丹樂-遇見泰式打拋雞拌麵",
+  "835232": "溫野菜-和風時蔬嫩肉餐盒",
+  "834285": "檜意-醬油珠蔥餃",
+  "839684": "加賀屋-日式照燒雞便當",
+  "840033": "加賀屋-蛤蠣海帶白高湯拉麵",
+  "838543": "太和殿-藤椒風味烤雞拌麵(辣)",
+  "833915": "藍莓三明治",
+  "608167": "統一蛋糕屋蒸果子牛奶戚風",
+  "399959": "★統一麵包海鹽羅宋麵包",
+  "834869": "統一蛋糕屋蒸果子三乳酪戚風",
+  "689763": "★晨光GOLD巧克力生土司",
+  "592727": "★統一麵包海苔肉鬆堡",
+  "760133": "新感覺雙重巧克力夾心",
+  "402198": "蛋黃奶香麵包",
+  "804393": "肉絲黃金蛋炒飯",
+  "804818": "起司四重奏熱狗堡",
+  "328284": "(吊)玫瑰鹽水煮蛋",
+  "669698": "極饗-真飽經典麻醬涼麵",
+  "827808": "統一布丁(焦糖煉乳丁)100g",
+  "835234": "日式雪花牛丼",
+  "780961": "極饗-府城酸水風味意麵",
+  "696489": "爪哇咖哩豬肉飯",
+  "775908": "極饗-四川風味麻辣豆腐飯",
+  "819075": "晶華-松露起司烤雞義大利麵",
+  "833914": "極饗-切達里肌椒鹽排便當",
+  "637140": "溏心蛋洋芋",
+  "797919": "壹番屋-豬排咖哩蛋包飯",
+  "840129": "TOMMI青花椒豬排米漢堡",
+  "834700": "晶英-韓式泡菜豬肉豆腐丼",
+  "805687": "烤雞青醬焗飯",
+  "637106": "薯泥鮮蔬蛋沙拉",
+  "391447": "極饗-香福雙拼便當",
+  "810004": "頌丹樂-泰式打拋豬肉飯",
+  "822565": "優米亞芋泥滷肉飯",
+  "393189": "★統一麵包起酥肉鬆麵包",
+  "729426": "(吊)石安牧場椒麻溫泉蛋",
+  "825060": "博多風味炙烤雞腿便當",
+  "832268": "黑雷神巧克力可麗餅",
+  "838600": "黃金蝦排堡",
+  "780658": "(越)金沙烤豆腐義大利麵",
+  "823969": "極饗-蔥爆沙茶牛肉炒麵",
+  "834709": "極饗-核心芝愛拌麵",
+  "735220": "香蒜奶油雙拼義大利麵",
+  "830142": "爆漿燻雞烤雞焗飯",
+  "818567": "湘粵坊-爆炒豚肉",
+  "781342": "杏草岩鹽雞胸鮮蔬餐盒",
+  "759664": "(蔬)陽明春天菇菇毛豆飯糰",
+  "803636": "肉鬆火腿蛋三明治",
+  "507285": "碳燒烤雞溏心蛋三明治",
+  "662100": "金黃起司火腿蛋三明治",
+  "405162": "溏心蛋紐奧良風味烤雞三明治",
+  "720060": "紅燒牛雙寶燴飯",
+  "476319": "★新感覺草莓夾心",
+  "790378": "(熱)尚膳-植感黑蛋白餐",
+  "825040": "牛角-炭燒炙燒豬肉丼",
+  "810265": "21Plus嘉義風味雞肉飯",
+  "797411": "79/411 飯糰",
+  "832279": "淘氣兔葡萄塔",
+  "832320": "LaDears巧克力生乳捲",
+  "797180": "小龍蝦沙拉三明治",
+  "404899": "晨光GOLD草莓鮮乳生土司",
+  "830914": "王鵬傑-荔香莓果士司",
+  "835173": "炙烤魚排粉紅醬義大利麵",
+  "835220": "SAY CHEESE培根筆管麵",
+  "699243": "臭豆腐泡菜冬粉",
+  "811310": "豆酥烤魚時蔬餐盒",
+  "428560": "日式佛蒙特咖哩雞肉飯",
+  "833766": "LOVEEZ草莓蛋糕蒙布朗",
+  "832306": "白雷神白巧克力泡芙",
+  "829707": "LOVEEZ日式麻糬泡芙",
+  "834308": "極饗-椒麻蔥油雞絲冷麵",
+  "759752": "夢甜屋紅豆鮮奶油雙餡銅鑼燒"
+};
+
+let productDB = {};
+let currentEntries = [];
+let currentFilter = "all";
+
+function initDB() {
+  const saved = localStorage.getItem("my_barcode_db_v1");
+  if (saved) {
+    productDB = JSON.parse(saved);
+  } else {
+    productDB = { ...DEFAULT_DB };
+    localStorage.setItem("my_barcode_db_v1", JSON.stringify(productDB));
+  }
+}
+
+function preprocessImage(file) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      const maxW = 1400;
+      const scale = img.width > maxW ? maxW / img.width : 1;
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const contrast = gray < 145 ? 0 : 255;
+        d[i] = d[i + 1] = d[i + 2] = contrast;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+async function handleImageUpload(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const statusEl = document.getElementById("ocrStatus");
+  statusEl.style.display = "block";
+  statusEl.innerText = "⏳ 正在處理圖片並辨識數字中...";
+
+  try {
+    const processedDataUrl = await preprocessImage(file);
+    const worker = await Tesseract.createWorker("eng");
+    await worker.setParameters({
+      tessedit_char_whitelist: "0123456789->xX× \n"
+    });
+    const { data: { text } } = await worker.recognize(processedDataUrl);
+    await worker.terminate();
+
+    const cleanedLines = text.split("\n")
+      .map(l => l.replace(/[-]+>/g, " → ").replace(/\s+/g, " ").trim())
+      .filter(l => /\d{6,8}/.test(l));
+
+    const box = document.getElementById("codeInput");
+    if (cleanedLines.length > 0) {
+      box.value = cleanedLines.join("\n");
+      statusEl.innerText = `✅ 辨識完成（抓到 ${cleanedLines.length} 行），請稍微核對數字後按「產生條碼清單」！`;
+    } else {
+      box.value = text.trim();
+      statusEl.innerText = "⚠️ 辨識結果較模糊，請手動微調上方數字後再按「產生條碼清單」。";
+    }
+  } catch (err) {
+    statusEl.innerText = "❌ 辨識失敗，請確認網路連線或重新拍一張清晰照片。";
+  }
+  event.target.value = "";
+}
+
+function calcEAN8(sixDigit) {
+  const base7 = "2" + sixDigit;
+  let sum = 0;
+  for (let i = 0; i < 7; i++) {
+    const n = parseInt(base7[i], 10);
+    sum += (i % 2 === 0) ? n * 3 : n * 1;
+  }
+  const checkDigit = (10 - (sum % 10)) % 10;
+  return base7 + checkDigit;
+}
+
+function parseEntries(raw) {
+  const results = [];
+  const normalized = raw
+    .replace(/→|->|=>|×|x|X/g, " ")
+    .replace(/[,;，；\n\r]+/g, "\n");
+
+  const lines = normalized.split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const tokens = trimmed.match(/\d+/g);
+    if (!tokens) continue;
+
+    let i = 0;
+    while (i < tokens.length) {
+      const tok = tokens[i];
+      if (tok.length === 8) {
+        const sixCode = tok.startsWith("2") ? tok.slice(1, 7) : tok.slice(0, 6);
+        let qty = 1;
+        if (i + 1 < tokens.length && tokens[i + 1].length <= 4) {
+          const parsedQty = parseInt(tokens[i + 1], 10);
+          qty = Number.isNaN(parsedQty) ? 1 : parsedQty;
+          i++;
+        }
+        results.push({ sixCode, fullBarcode: tok, qty });
+      } else if (tok.length === 6) {
+        let qty = 1;
+        if (i + 1 < tokens.length && tokens[i + 1].length <= 4) {
+          const parsedQty = parseInt(tokens[i + 1], 10);
+          qty = Number.isNaN(parsedQty) ? 1 : parsedQty;
+          i++;
+        }
+        results.push({ sixCode: tok, fullBarcode: calcEAN8(tok), qty });
+      }
+      i++;
+    }
+  }
+  return results;
+}
+
+function setFilter(mode) {
+  currentFilter = mode;
+  document.getElementById("filterAll").classList.toggle("active", mode === "all");
+  document.getElementById("filterPositive").classList.toggle("active", mode === "positive");
+  document.getElementById("filterZero").classList.toggle("active", mode === "zero");
+  renderBarcodes();
+}
+
+function renderBarcodes() {
+  const listEl = document.getElementById("barcodeList");
+  listEl.innerHTML = "";
+
+  const filtered = currentEntries.filter(item => {
+    if (currentFilter === "positive") return item.qty > 0;
+    if (currentFilter === "zero") return item.qty === 0;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div style="text-align:center; color:#666; padding:20px;">這個數量條件下沒有符合的品項。</div>`;
+    return;
+  }
+
+  filtered.forEach((item, idx) => {
+    const name = productDB[item.sixCode] || "(未建檔品項)";
+    const card = document.createElement("div");
+    card.className = "item-card" + (item.qty === 0 ? " zero-qty" : "");
+    card.onclick = () => card.classList.toggle("scanned");
+
+    const svgId = "bc_" + idx + "_" + item.fullBarcode + "_" + item.qty;
+    const qtyClass = item.qty === 0 ? "qty-badge zero" : "qty-badge";
+
+    card.innerHTML = `
+      <div class="item-top">
+        <div class="item-left">
+          <span class="item-code">${item.sixCode}</span>
+          <span class="item-name">${name}</span>
+        </div>
+        <span class="${qtyClass}">× ${item.qty}</span>
+      </div>
+      <svg id="${svgId}" class="barcode"></svg>
+    `;
+    listEl.appendChild(card);
+
+    try {
+      JsBarcode("#" + svgId, item.fullBarcode, {
+        format: "EAN8",
+        lineColor: "#000000",
+        width: 2.6,
+        height: 50,
+        displayValue: true,
+        fontSize: 16,
+        margin: 4
+      });
+    } catch (e) {
+      JsBarcode("#" + svgId, item.fullBarcode, {
+        format: "CODE128",
+        lineColor: "#000000",
+        width: 2.2,
+        height: 50,
+        displayValue: true,
+        fontSize: 16,
+        margin: 4
+      });
+    }
+  });
+}
+
+function generateBarcodes() {
+  const raw = document.getElementById("codeInput").value;
+  const entries = parseEntries(raw);
+
+  if (entries.length === 0) {
+    alert("找不到 6 位數品號或 8 位數條碼喔！請確認輸入內容。");
+    return;
+  }
+
+  currentEntries = entries;
+  document.getElementById("filterBar").style.display = "flex";
+  setFilter("all");
+  document.getElementById("inputSection").style.display = "none";
+}
+
+function toggleInput() {
+  const sec = document.getElementById("inputSection");
+  sec.style.display = (sec.style.display === "none") ? "block" : "none";
+}
+
+function clearInput() {
+  document.getElementById("codeInput").value = "";
+  document.getElementById("barcodeList").innerHTML = "";
+  document.getElementById("filterBar").style.display = "none";
+  document.getElementById("ocrStatus").style.display = "none";
+  currentEntries = [];
+}
+
+function openDB() {
+  const lines = Object.entries(productDB).map(([k, v]) => `${k} ${v}`).join("\n");
+  document.getElementById("dbEditor").value = lines;
+  document.getElementById("dbModal").style.display = "flex";
+}
+
+function closeDB() {
+  document.getElementById("dbModal").style.display = "none";
+}
+
+function saveDB() {
+  const text = document.getElementById("dbEditor").value;
+  const newDB = {};
+  text.split("\n").forEach(line => {
+    const m = line.trim().match(/^(\d{6})\s+(.+)$/);
+    if (m) {
+      newDB[m[1]] = m[2].trim();
+    }
+  });
+  productDB = newDB;
+  localStorage.setItem("my_barcode_db_v1", JSON.stringify(productDB));
+  closeDB();
+  alert(`已儲存 ${Object.keys(productDB).length} 筆品項資料！`);
+  if (document.getElementById("codeInput").value.trim()) {
+    generateBarcodes();
+  }
+}
+
+initDB();
+</script>
+</body>
+</html>
